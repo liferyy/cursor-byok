@@ -5,8 +5,8 @@ use serde::Deserialize;
 
 use crate::{
     model::{
-        model_hash, normalize_model_input, normalize_request_url, ModelConfigInput, ModelType,
-        OPENAI_CHAT_ENDPOINT, OPENAI_RESPONSES_ENDPOINT,
+        model_hash, normalize_model_input, normalize_request_url, ModelConfigInput, ModelPricing,
+        ModelType, OPENAI_CHAT_ENDPOINT, OPENAI_RESPONSES_ENDPOINT,
     },
     Error, Result,
 };
@@ -169,6 +169,7 @@ fn model_input(model: LegacyModel) -> Result<ModelConfigInput> {
             model.tooltip_data
         },
         model_id: model.model_id,
+        pricing: ModelPricing::default(),
         reasoning_effort: optional_string(model.reasoning_effort),
         openai_endpoint,
         openai_extra_params_enabled: model.openai_extra_params_enabled,

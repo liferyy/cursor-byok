@@ -21,7 +21,7 @@ use cursor_server::{
     },
     cursor::{TransportCommand, TransportRegistry},
     model::{
-        MessageContent, ModelConfigInput, ModelType, ProjectedContent, ToolCall,
+        MessageContent, ModelConfigInput, ModelPricing, ModelType, ProjectedContent, ToolCall,
         OPENAI_CHAT_ENDPOINT,
     },
     provider::{FinishReason, ModelEvent},
@@ -839,6 +839,7 @@ async fn one_run_can_auto_compact_again_after_more_tool_output() {
             api_key: "test-key".into(),
             tooltip_data: "Repeated compaction".into(),
             model_id: "repeated-compaction-model".into(),
+            pricing: ModelPricing::default(),
             reasoning_effort: None,
             openai_endpoint: OPENAI_CHAT_ENDPOINT.into(),
             openai_extra_params_enabled: false,

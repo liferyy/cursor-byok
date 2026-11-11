@@ -16,7 +16,7 @@ use cursor_server::{
     api::byok,
     control,
     model::{
-        ModelConfigInput, ModelType, ProjectedContent, Usage, OPENAI_CHAT_ENDPOINT,
+        ModelConfigInput, ModelPricing, ModelType, ProjectedContent, Usage, OPENAI_CHAT_ENDPOINT,
         OPENAI_RESPONSES_ENDPOINT,
     },
     network::NetworkClients,
@@ -38,6 +38,7 @@ fn model_input() -> ModelConfigInput {
         api_key: "upstream".into(),
         tooltip_data: "test".into(),
         model_id: "qwen/model".into(),
+        pricing: ModelPricing::default(),
         reasoning_effort: None,
         openai_endpoint: OPENAI_CHAT_ENDPOINT.into(),
         openai_extra_params_enabled: false,
@@ -73,6 +74,7 @@ async fn setup() -> (
         plugins.clone(),
         NetworkClients::new(store.clone()),
         "0.1.0".into(),
+        cursor_server::pricing::PeakCalendar::default(),
     )
     .unwrap();
     let router = byok::router(store.clone(), plugins, shared_provider, None)

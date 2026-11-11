@@ -265,11 +265,36 @@ mod overview {
         }
     }
 
-    #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+    /// 按各模型定价估算的人民币费用（元）。
+    #[derive(Clone, Debug, Default, PartialEq, Serialize)]
+    pub struct OverviewCost {
+        pub total: f64,
+        pub cache_read: f64,
+        pub cache_write: f64,
+        /// 未定价模型的 Token 总数，不计入 `total`。
+        pub unpriced_tokens: i64,
+        pub models: Vec<OverviewModelCost>,
+    }
+
+    /// 单个模型在统计区间内的 Token 用量与费用。
+    #[derive(Clone, Debug, PartialEq, Serialize)]
+    pub struct OverviewModelCost {
+        pub model_hash: Option<String>,
+        pub display_name: String,
+        pub priced: bool,
+        pub cost: f64,
+        pub input_tokens: i64,
+        pub cache_read_tokens: i64,
+        pub cache_write_tokens: i64,
+        pub output_tokens: i64,
+    }
+
+    #[derive(Clone, Debug, Default, PartialEq, Serialize)]
     pub struct Overview {
         pub metrics: OverviewMetrics,
         pub token_usage_granularity: TokenUsageGranularity,
         pub token_usage_series: Vec<TokenUsageBucket>,
+        pub cost: OverviewCost,
     }
 }
 pub use overview::*;

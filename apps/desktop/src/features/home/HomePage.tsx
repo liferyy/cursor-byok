@@ -100,6 +100,7 @@ export function HomePage() {
     promptTokens: filteredOverview.metrics.prompt_tokens,
     cacheReadTokens: filteredOverview.metrics.cache_read_tokens,
     cacheWriteTokens: filteredOverview.metrics.cache_write_tokens,
+    cost: filteredOverview.cost,
   };
   const openCustom = (open: boolean) => {
     if (open && !customStart && !customEnd) {

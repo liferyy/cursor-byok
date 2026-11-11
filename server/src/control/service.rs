@@ -29,7 +29,7 @@ use crate::{
     provider::{is_valid_response_event, ModelEvent, Provider},
     store::{
         CommitSettings, DesktopSettings, ExternalApiSettings, PortSettings, ProxySettings,
-        ProxySettingsInput, StatisticsStorage, Store, TabSettings, TokenPricingSettings,
+        ProxySettingsInput, StatisticsStorage, Store, TabSettings,
     },
     Error, Result,
 };
@@ -43,6 +43,7 @@ pub struct ControlService {
     plugins: PluginRegistry,
     clients: crate::network::NetworkClients,
     app_version: String,
+    calendar: crate::pricing::PeakCalendar,
     model_tests: Arc<Mutex<BTreeMap<String, CancellationToken>>>,
 }
 
@@ -155,6 +156,7 @@ impl ControlService {
         plugins: PluginRegistry,
         clients: crate::network::NetworkClients,
         app_version: String,
+        calendar: crate::pricing::PeakCalendar,
     ) -> Result<Self> {
         Ok(Self {
             cursor_harness: CursorHarness::new(store.clone())?,
@@ -164,6 +166,7 @@ impl ControlService {
             plugins,
             clients,
             app_version,
+            calendar,
             model_tests: Arc::new(Mutex::new(BTreeMap::new())),
         })
     }
@@ -357,7 +360,7 @@ impl ControlService {
         bucket_ms: Option<i64>,
     ) -> Result<Overview> {
         self.store
-            .overview(start_ms, end_ms, model_hashes, bucket_ms)
+            .overview(start_ms, end_ms, model_hashes, bucket_ms, &self.calendar)
             .await
     }
 
@@ -762,17 +765,6 @@ impl ControlService {
 
     pub async fn set_commit_settings(&self, settings: CommitSettings) -> Result<CommitSettings> {
         self.store.set_commit_settings(settings).await
-    }
-
-    pub async fn pricing_settings(&self) -> Result<TokenPricingSettings> {
-        self.store.pricing_settings().await
-    }
-
-    pub async fn set_pricing_settings(
-        &self,
-        settings: TokenPricingSettings,
-    ) -> Result<TokenPricingSettings> {
-        self.store.set_pricing_settings(settings).await
     }
 }
 

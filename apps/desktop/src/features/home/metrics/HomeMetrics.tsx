@@ -1,5 +1,5 @@
 import { formatCompactInteger, formatInteger } from "../../../shared/utils/numberFormat";
-import { useAppStore } from "../../../shared/store/appStore";
+import type { OverviewCost } from "../../../shared/api";
 import { Icon } from "../../../shared/ui/Icon";
 import { useTooltip, type TooltipAnchor } from "../../../shared/ui/Tooltip";
 import { informationOutlineIcon } from "../../../shared/ui/icons";
@@ -14,6 +14,7 @@ export type HomeMetricsData = {
   promptTokens: number;
   cacheReadTokens: number;
   cacheWriteTokens: number;
+  cost: OverviewCost;
 };
 
 function formatMetricValue(value: number) {
@@ -30,12 +31,13 @@ function calculateRate(numerator: number, denominator: number) {
   return denominator > 0 ? numerator / denominator : null;
 }
 
-function priceTokens(tokens: number, pricePerMillion: number) {
-  return (tokens / 1_000_000) * pricePerMillion;
+/** 首页金额显示两位小数；非零但小于一分时明确标注，避免看起来像免费。 */
+function formatYuan(value: number) {
+  return value > 0 && value < 0.01 ? t("小于 0.01 元") : `¥${value.toFixed(2)}`;
 }
 
-function formatUSD(value: number) {
-  return `$${value.toFixed(2)}`;
+function formatYuanPrecise(value: number) {
+  return value > 0 && value < 0.0001 ? t("小于 0.0001 元") : `¥${value.toFixed(4)}`;
 }
 
 function elementAnchor(element: HTMLElement): TooltipAnchor {
@@ -60,7 +62,6 @@ function InfoTooltip({ content }: { content: string }) {
 }
 
 export function HomeMetrics({ data, refreshVersion = 0 }: { data: HomeMetricsData; refreshVersion?: number }) {
-  const { pricing } = useAppStore();
   const inputTokens = Math.max(0, data.promptTokens - data.cacheReadTokens - data.cacheWriteTokens);
   const outputTokens = Math.max(0, data.tokenUsage - data.promptTokens);
   const defaultCacheHitRate = calculateRate(data.cacheReadTokens, data.cacheReadTokens + inputTokens);
@@ -69,14 +70,7 @@ export function HomeMetrics({ data, refreshVersion = 0 }: { data: HomeMetricsDat
     data.cacheReadTokens + data.cacheWriteTokens + inputTokens,
   );
   const successfulCallRate = calculateRate(data.successfulCalls, data.llmCalls);
-  const costs = {
-    input: priceTokens(inputTokens, pricing.input_per_million),
-    output: priceTokens(outputTokens, pricing.output_per_million),
-    cacheRead: priceTokens(data.cacheReadTokens, pricing.cache_read_per_million),
-    cacheWrite: priceTokens(data.cacheWriteTokens, pricing.cache_write_per_million),
-  };
-  const totalCost = costs.input + costs.output + costs.cacheRead + costs.cacheWrite;
-  const cacheCost = costs.cacheRead + costs.cacheWrite;
+  const cacheCost = data.cost.cache_read + data.cost.cache_write;
   const cacheTooltip = [
     t("当前：{rate}", { rate: formatRate(defaultCacheHitRate) }),
     t("公式：缓存读取 /（缓存读取 + 非缓存输入）"),
@@ -106,31 +100,17 @@ export function HomeMetrics({ data, refreshVersion = 0 }: { data: HomeMetricsDat
     t("缓存读写已计入提示词侧统计。"),
   ].join("\n");
   const costTooltip = [
-    t("按配置的 Token 价格估算。"),
-    t("缓存统计策略：默认口径（{rate}）", { rate: formatRate(defaultCacheHitRate) }),
+    t("按各模型配置的人民币单价估算，包含缓存读写。"),
+    t("DeepSeek 峰谷定价：高峰按配置单价，空闲时段按 50%。"),
     "",
-    t("普通输入：{tokens} × ${price}/1M = {cost}", {
-      tokens: formatMetricValue(inputTokens),
-      price: pricing.input_per_million,
-      cost: formatUSD(costs.input),
-    }),
-    t("模型输出：{tokens} × ${price}/1M = {cost}", {
-      tokens: formatMetricValue(outputTokens),
-      price: pricing.output_per_million,
-      cost: formatUSD(costs.output),
-    }),
-    t("缓存读取：{tokens} × ${price}/1M = {cost}", {
-      tokens: formatMetricValue(data.cacheReadTokens),
-      price: pricing.cache_read_per_million,
-      cost: formatUSD(costs.cacheRead),
-    }),
-    t("缓存写入：{tokens} × ${price}/1M = {cost}", {
-      tokens: formatMetricValue(data.cacheWriteTokens),
-      price: pricing.cache_write_per_million,
-      cost: formatUSD(costs.cacheWrite),
-    }),
+    ...(data.cost.models.length
+      ? data.cost.models.map((model) => `${model.display_name}：${model.priced ? formatYuanPrecise(model.cost) : t("未定价")}`)
+      : [t("统计区间内没有模型用量")]),
+    ...(data.cost.unpriced_tokens > 0
+      ? ["", t("未定价 Token：{tokens}（不计入合计）", { tokens: formatMetricValue(data.cost.unpriced_tokens) })]
+      : []),
     "",
-    t("合计：{cost}", { cost: formatUSD(totalCost) }),
+    t("合计：{cost}", { cost: formatYuanPrecise(data.cost.total) }),
   ].join("\n");
 
   return <div className={styles.scroller}>
@@ -159,8 +139,8 @@ export function HomeMetrics({ data, refreshVersion = 0 }: { data: HomeMetricsDat
       <article className={styles.metric}>
         <div className={styles.label}>{t("价值估算")}<InfoTooltip content={costTooltip} /></div>
         <div className={styles.body}>
-          <div className={styles.value} title={formatUSD(totalCost)}>{formatUSD(totalCost)}</div>
-          <div className={styles.secondary}>{t("缓存读写 {cost}", { cost: formatUSD(cacheCost) })}</div>
+          <div className={styles.value} title={formatYuanPrecise(data.cost.total)}>{formatYuan(data.cost.total)}</div>
+          <div className={styles.secondary}>{t("缓存读写 {cost}", { cost: formatYuan(cacheCost) })}</div>
         </div>
       </article>
     </section>

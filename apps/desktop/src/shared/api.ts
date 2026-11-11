@@ -3,6 +3,25 @@ import type { CommitPromptLocale, Locale } from "../i18n/runtime";
 
 export type ModelType = "openai" | "anthropic";
 
+export type PricingMode = "none" | "fixed" | "deepseek";
+
+/** 模型定价，单位人民币 / 百万 Token；`deepseek` 模式填高峰单价，空闲时段按 50%。 */
+export interface ModelPricing {
+  mode: PricingMode;
+  input_per_million: number | null;
+  output_per_million: number | null;
+  cache_read_per_million: number | null;
+  cache_write_per_million: number | null;
+}
+
+export const unpricedModel: ModelPricing = {
+  mode: "none",
+  input_per_million: null,
+  output_per_million: null,
+  cache_read_per_million: null,
+  cache_write_per_million: null,
+};
+
 export interface Model {
   model_hash: string;
   sort_order: number;
@@ -14,6 +33,7 @@ export interface Model {
   api_key: string;
   tooltip_data: string;
   model_id: string;
+  pricing: ModelPricing;
   reasoning_effort: string | null;
   openai_endpoint: string;
   openai_extra_params_enabled: boolean;
@@ -41,6 +61,7 @@ export interface ModelInput {
   api_key: string;
   tooltip_data: string;
   model_id: string;
+  pricing: ModelPricing;
   reasoning_effort: string | null;
   openai_endpoint: string;
   openai_extra_params_enabled: boolean;
@@ -163,13 +184,6 @@ export interface CommitSettings {
 
 export interface CommitSettingsView extends CommitSettings {
   default_prompt: string;
-}
-
-export interface TokenPricingSettings {
-  input_per_million: number;
-  output_per_million: number;
-  cache_read_per_million: number;
-  cache_write_per_million: number;
 }
 
 export type PluginRuntimeState = "uninitialized" | "initializing" | "ready" | "failed" | "unsupported";
@@ -369,10 +383,30 @@ export interface OverviewTokenUsageBucket {
   output_tokens: number;
 }
 
+export interface OverviewModelCost {
+  model_hash: string | null;
+  display_name: string;
+  priced: boolean;
+  cost: number;
+  input_tokens: number;
+  cache_read_tokens: number;
+  cache_write_tokens: number;
+  output_tokens: number;
+}
+
+export interface OverviewCost {
+  total: number;
+  cache_read: number;
+  cache_write: number;
+  unpriced_tokens: number;
+  models: OverviewModelCost[];
+}
+
 export interface Overview {
   metrics: OverviewMetrics;
   token_usage_granularity: TokenUsageGranularity;
   token_usage_series: OverviewTokenUsageBucket[];
+  cost: OverviewCost;
 }
 
 export interface LlmCall {
@@ -558,6 +592,4 @@ export const api = {
   setDesktopSettings: (settings: DesktopSettings) => request<DesktopSettings>("/settings/desktop", { method: "PUT", body: JSON.stringify(settings) }),
   commitSettings: (locale: Locale) => request<CommitSettingsView>("/settings/commit", { headers: { "accept-language": locale } }),
   setCommitSettings: (settings: CommitSettings) => request<CommitSettingsView>("/settings/commit", { method: "PUT", body: JSON.stringify(settings) }),
-  pricingSettings: () => request<TokenPricingSettings>("/settings/pricing"),
-  setPricingSettings: (settings: TokenPricingSettings) => request<TokenPricingSettings>("/settings/pricing", { method: "PUT", body: JSON.stringify(settings) }),
 };

@@ -455,11 +455,93 @@ mod tests {
             .await
             .unwrap();
 
+            let pricing_column_exists: i64 = sqlx::query_scalar(
+                "SELECT EXISTS(
+                    SELECT 1 FROM pragma_table_info('model_configs')
+                    WHERE name = 'price_input_per_million'
+                 )",
+            )
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+
             assert_eq!(checksum_after, checksum_before);
-            assert_eq!(versions, vec![1, 2, 3, 4, 5, 6, 7, 8, 9]);
+            assert_eq!(versions, vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
             assert_eq!(checkpoint_table_exists, 1);
             assert_eq!(argument_error_column_exists, 1);
+            assert_eq!(pricing_column_exists, 1);
         }
+    }
+
+    /// 已配置 DeepSeek 官方接口的模型在升级时补齐官方高峰单价。
+    #[tokio::test]
+    async fn existing_deepseek_models_gain_the_official_pricing() {
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        let prefix = Migrator {
+            migrations: Cow::Owned(ALL_MIGRATIONS.iter().take(9).cloned().collect()),
+            ..Migrator::DEFAULT
+        };
+        prefix.run(&pool).await.unwrap();
+        for (hash, model_id, base_url) in [
+            (
+                "deepseek-pro",
+                "deepseek-v4-pro",
+                "https://api.deepseek.com/anthropic",
+            ),
+            (
+                "deepseek-flash",
+                "deepseek-flash",
+                "https://api.deepseek.com",
+            ),
+            ("other", "glm-5.3", "https://api.deepseek.com"),
+        ] {
+            sqlx::query(
+                "INSERT INTO model_configs(
+                    model_hash, display_name, model_type, base_url, api_key, tooltip_data,
+                    model_id, created_at_ms, updated_at_ms
+                 ) VALUES (?, ?, 'openai', ?, 'key', ?, ?, 0, 0)",
+            )
+            .bind(hash)
+            .bind(model_id)
+            .bind(base_url)
+            .bind(model_id)
+            .bind(model_id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+
+        run(&pool, Path::new("pricing-backfill.db")).await.unwrap();
+
+        let rows: Vec<(String, String, Option<f64>, Option<f64>)> = sqlx::query_as(
+            "SELECT model_hash, pricing_mode, price_input_per_million, price_output_per_million
+             FROM model_configs ORDER BY model_hash",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            rows,
+            vec![
+                (
+                    "deepseek-flash".into(),
+                    "deepseek".into(),
+                    Some(2.0),
+                    Some(8.0)
+                ),
+                (
+                    "deepseek-pro".into(),
+                    "deepseek".into(),
+                    Some(9.0),
+                    Some(27.0)
+                ),
+                ("other".into(), "none".into(), None, None),
+            ]
+        );
     }
 
     #[test]

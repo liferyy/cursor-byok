@@ -4,6 +4,7 @@ import { api, configuredPluginModels, type Model, type ModelInput } from "../../
 import { CursorCaGate, CursorCaProvider, CursorModelGate, CursorModelProvider } from "./CursorGates";
 import { CursorModelCards, cursorModelGroups, type CursorModelGroup, type CursorModelGrouping } from "./CursorModelCards";
 import { CursorModelEditor, emptyCursorModelDraft, type CursorModelDraft } from "./CursorModelEditor";
+import { pricingDraft, pricingFromDraft } from "./CursorModelPricing";
 import { CursorModelTestResult, type CursorModelTestState } from "./CursorModelTestResult";
 import styles from "./CursorSettings.module.scss";
 import { PageContent } from "../../shell/layout/PageContent";
@@ -83,6 +84,7 @@ export function CursorSettingsPage() {
     setDraft({
       providerId: `builtin/${model.type}`,
       model: modelInput(model),
+      pricing: pricingDraft(model.pricing),
       openAIExtraParamsText: JSON.stringify(model.openai_extra_params, null, 2),
       customHeadersText: JSON.stringify(model.custom_headers, null, 2),
       anthropicExtraParamsText: JSON.stringify(model.anthropic_extra_params, null, 2),
@@ -383,6 +385,7 @@ function draftInput(draft: CursorModelDraft): ModelInput {
     api_key: draft.model.api_key.trim(),
     tooltip_data: draft.model.tooltip_data.trim(),
     model_id: draft.model.model_id.trim(),
+    pricing: pricingFromDraft(draft.pricing),
     openai_extra_params: parseObject(draft.openAIExtraParamsText, t("OpenAI 额外参数")),
     custom_headers: parseHeaders(draft.customHeadersText),
     anthropic_extra_params: parseObject(draft.anthropicExtraParamsText, t("Anthropic 额外参数")),

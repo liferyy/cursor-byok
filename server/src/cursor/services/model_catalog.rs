@@ -784,6 +784,7 @@ mod tests {
             api_key: "provider-secret".into(),
             tooltip_data: "Local Model".into(),
             model_id: "upstream-model".into(),
+            pricing: crate::model::ModelPricing::default(),
             reasoning_effort: None,
             openai_endpoint: OPENAI_CHAT_ENDPOINT.into(),
             openai_extra_params_enabled: false,

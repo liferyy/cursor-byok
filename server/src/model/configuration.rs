@@ -10,6 +10,9 @@ use crate::{Error, Result};
 pub const OPENAI_RESPONSES_ENDPOINT: &str = "/v1/responses";
 pub const OPENAI_CHAT_ENDPOINT: &str = "/v1/chat/completions";
 
+/// 单位：人民币 / 百万 Token。
+const MAX_PRICE_PER_MILLION: f64 = 100_000_000.0;
+
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub enum ProviderType {
     #[serde(rename = "openai-chat")]
@@ -82,6 +85,60 @@ impl FromStr for ModelType {
     }
 }
 
+/// 单价计费方式。`None` 表示未定价；`DeepSeek` 的四个单价是高峰时段单价，
+/// 空闲时段（含周末与法定节假日）按 50% 计费。
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum PricingMode {
+    #[default]
+    None,
+    Fixed,
+    #[serde(rename = "deepseek")]
+    DeepSeek,
+}
+
+/// 模型定价，单位为人民币 / 百万 Token。
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq)]
+pub struct ModelPricing {
+    #[serde(default)]
+    pub mode: PricingMode,
+    #[serde(default)]
+    pub input_per_million: Option<f64>,
+    #[serde(default)]
+    pub output_per_million: Option<f64>,
+    #[serde(default)]
+    pub cache_read_per_million: Option<f64>,
+    #[serde(default)]
+    pub cache_write_per_million: Option<f64>,
+}
+
+impl ModelPricing {
+    pub fn is_priced(self) -> bool {
+        self.mode != PricingMode::None
+    }
+
+    /// 已定价时返回四个单价；未定价的模型返回 `None`。
+    pub fn rates(self) -> Option<PricingRates> {
+        if !self.is_priced() {
+            return None;
+        }
+        Some(PricingRates {
+            input_per_million: self.input_per_million.unwrap_or_default(),
+            output_per_million: self.output_per_million.unwrap_or_default(),
+            cache_read_per_million: self.cache_read_per_million.unwrap_or_default(),
+            cache_write_per_million: self.cache_write_per_million.unwrap_or_default(),
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PricingRates {
+    pub input_per_million: f64,
+    pub output_per_million: f64,
+    pub cache_read_per_million: f64,
+    pub cache_write_per_million: f64,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct ModelConfigInput {
     #[serde(default)]
@@ -98,6 +155,8 @@ pub struct ModelConfigInput {
     pub api_key: String,
     pub tooltip_data: String,
     pub model_id: String,
+    #[serde(default)]
+    pub pricing: ModelPricing,
     #[serde(default)]
     pub reasoning_effort: Option<String>,
     #[serde(default)]
@@ -135,6 +194,7 @@ pub struct ModelConfig {
     pub api_key: String,
     pub tooltip_data: String,
     pub model_id: String,
+    pub pricing: ModelPricing,
     pub reasoning_effort: Option<String>,
     pub openai_endpoint: String,
     pub openai_extra_params_enabled: bool,
@@ -218,6 +278,7 @@ pub fn normalize_model_input(input: &ModelConfigInput) -> Result<ModelConfigInpu
     let api_key = required(&input.api_key, "model API key")?;
     let tooltip_data = required(&input.tooltip_data, "model tooltip")?;
     let model_id = required(&input.model_id, "model id")?;
+    let pricing = normalize_pricing(input.pricing)?;
     let reasoning_effort = normalize_effort(input.reasoning_effort.as_deref(), true)?;
     let anthropic_thinking_effort = match input.model_type {
         ModelType::Anthropic => Some(
@@ -247,6 +308,7 @@ pub fn normalize_model_input(input: &ModelConfigInput) -> Result<ModelConfigInpu
         api_key,
         tooltip_data,
         model_id,
+        pricing,
         reasoning_effort: (input.model_type == ModelType::OpenAi)
             .then_some(reasoning_effort)
             .flatten(),
@@ -397,6 +459,30 @@ fn positive(value: Option<u64>, label: &str) -> Result<Option<u64>> {
     }
 }
 
+/// 未定价时清空全部单价；已定价时必须为四项单价都提供非负数值。
+fn normalize_pricing(pricing: ModelPricing) -> Result<ModelPricing> {
+    if !pricing.is_priced() {
+        return Ok(ModelPricing::default());
+    }
+    Ok(ModelPricing {
+        mode: pricing.mode,
+        input_per_million: Some(price(pricing.input_per_million, "input price")?),
+        output_per_million: Some(price(pricing.output_per_million, "output price")?),
+        cache_read_per_million: Some(price(pricing.cache_read_per_million, "cache read price")?),
+        cache_write_per_million: Some(price(pricing.cache_write_per_million, "cache write price")?),
+    })
+}
+
+fn price(value: Option<f64>, label: &str) -> Result<f64> {
+    let value = value.ok_or_else(|| Error::Config(format!("{label} is required")))?;
+    if !value.is_finite() || !(0.0..=MAX_PRICE_PER_MILLION).contains(&value) {
+        return Err(Error::Config(format!(
+            "{label} must be between 0 and {MAX_PRICE_PER_MILLION} yuan per million tokens"
+        )));
+    }
+    Ok(value)
+}
+
 fn required(value: &str, label: &str) -> Result<String> {
     let value = value.trim();
     if value.is_empty() {
@@ -475,5 +561,23 @@ impl ModelSpec {
             supports_image_generation: false,
             extra_params: serde_json::json!({}),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 前端与数据库统一使用 `deepseek` 作为峰谷定价的标识，不能被拆成 `deep_seek`。
+    #[test]
+    fn pricing_mode_uses_the_wire_name_deepseek() {
+        assert_eq!(
+            serde_json::to_string(&PricingMode::DeepSeek).unwrap(),
+            "\"deepseek\""
+        );
+        assert_eq!(
+            serde_json::from_str::<PricingMode>("\"deepseek\"").unwrap(),
+            PricingMode::DeepSeek
+        );
     }
 }

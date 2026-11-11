@@ -1,18 +1,27 @@
-import type {
-  CallDetail,
-  CursorHarnessStatus,
-  ExternalApiSettings,
-  LlmCall,
-  Model,
-  Overview,
-  OverviewTokenUsageBucket,
-  ProxySettings,
-  StatisticsStorage,
-  TabSettings,
+import {
+  unpricedModel,
+  type CallDetail,
+  type CursorHarnessStatus,
+  type ExternalApiSettings,
+  type LlmCall,
+  type Model,
+  type ModelPricing,
+  type Overview,
+  type OverviewCost,
+  type OverviewTokenUsageBucket,
+  type ProxySettings,
+  type StatisticsStorage,
+  type TabSettings,
 } from "../shared/api";
 
 const API_ROOT = "/__byok-api__/api";
 const FIXED_NOW = Date.UTC(2026, 7, 27, 8, 0, 0);
+
+const demoPricing: Record<string, ModelPricing> = {
+  "deepseek-chat": { mode: "deepseek", input_per_million: 2, output_per_million: 8, cache_read_per_million: 0.04, cache_write_per_million: 0 },
+  "deepseek-reasoner": { mode: "deepseek", input_per_million: 4, output_per_million: 16, cache_read_per_million: 0.4, cache_write_per_million: 0 },
+  "gpt-5.2": { mode: "fixed", input_per_million: 9, output_per_million: 27, cache_read_per_million: 0.3, cache_write_per_million: 9 },
+};
 
 const models: Model[] = [
   createModel({ hash: "mock-claude-sonnet", order: 1, name: "Claude Sonnet 4", type: "anthropic", url: "https://api.anthropic.com", modelId: "claude-sonnet-4-20250514" }),
@@ -208,6 +217,7 @@ function createModel({ hash, order, name, type, url, modelId, endpoint = "/v1/re
     api_key: "demo-key",
     tooltip_data: `${name} Mock 通道`,
     model_id: modelId,
+    pricing: demoPricing[modelId] ?? unpricedModel,
     reasoning_effort: type === "openai" ? "high" : null,
     openai_endpoint: type === "openai" ? endpoint : "",
     openai_extra_params_enabled: false,
@@ -256,6 +266,42 @@ function createOverview(params: URLSearchParams): Overview {
     },
     token_usage_granularity: granularity,
     token_usage_series: series,
+    cost: createCost(totals),
+  };
+}
+
+/** 演示数据：已定价模型均分用量，按各模型的单价估算人民币费用。 */
+function createCost(totals: { input: number; cacheRead: number; cacheWrite: number; output: number }): OverviewCost {
+  const priced = models.filter((model) => model.pricing.mode !== "none");
+  if (!priced.length) return { total: 0, cache_read: 0, cache_write: 0, unpriced_tokens: 0, models: [] };
+  const share = 1 / priced.length;
+  let cacheRead = 0;
+  let cacheWrite = 0;
+  const costModels = priced.map((model) => {
+    const price = model.pricing;
+    const input = (totals.input * share / 1_000_000) * (price.input_per_million ?? 0);
+    const output = (totals.output * share / 1_000_000) * (price.output_per_million ?? 0);
+    const read = (totals.cacheRead * share / 1_000_000) * (price.cache_read_per_million ?? 0);
+    const write = (totals.cacheWrite * share / 1_000_000) * (price.cache_write_per_million ?? 0);
+    cacheRead += read;
+    cacheWrite += write;
+    return {
+      model_hash: model.model_hash,
+      display_name: model.display_name,
+      priced: true,
+      cost: input + output + read + write,
+      input_tokens: Math.round(totals.input * share),
+      cache_read_tokens: Math.round(totals.cacheRead * share),
+      cache_write_tokens: Math.round(totals.cacheWrite * share),
+      output_tokens: Math.round(totals.output * share),
+    };
+  });
+  return {
+    total: costModels.reduce((sum, model) => sum + model.cost, 0),
+    cache_read: cacheRead,
+    cache_write: cacheWrite,
+    unpriced_tokens: Math.round((totals.input + totals.cacheRead + totals.cacheWrite + totals.output) * (1 - share * priced.length)),
+    models: costModels,
   };
 }
 

@@ -71,6 +71,17 @@ impl App {
             plugins.clone(),
             crate::config::managed_data_dir()?.join("rules"),
         );
+        let calendar = crate::pricing::PeakCalendar::managed();
+        let refresh_calendar = calendar.clone();
+        let refresh_clients = clients.clone();
+        tokio::spawn(async move {
+            match refresh_clients.default_client().await {
+                Ok(client) => refresh_calendar.refresh_if_needed(&client).await,
+                Err(error) => {
+                    tracing::warn!(%error, "failed to build holiday data client")
+                }
+            }
+        });
         let control = control::ControlService::new(
             store.clone(),
             provider,
@@ -78,6 +89,7 @@ impl App {
             plugins,
             clients.clone(),
             config.app_version.clone(),
+            calendar,
         )?;
         let harness = control.cursor_harness().clone();
         let mut router = api::router(registry.clone(), clients)?.merge(byok);

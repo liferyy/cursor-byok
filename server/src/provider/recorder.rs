@@ -375,7 +375,7 @@ fn error_kind(error: &crate::Error) -> &'static str {
 #[cfg(test)]
 mod tests {
     use crate::model::{
-        ModelConfigInput, ModelType, NewLlmCall, ProviderType, OPENAI_CHAT_ENDPOINT,
+        ModelConfigInput, ModelPricing, ModelType, NewLlmCall, ProviderType, OPENAI_CHAT_ENDPOINT,
     };
 
     use super::*;
@@ -400,6 +400,7 @@ mod tests {
                 api_key: "test-key".into(),
                 tooltip_data: "Test Model".into(),
                 model_id: "test-model".into(),
+                pricing: ModelPricing::default(),
                 reasoning_effort: None,
                 openai_endpoint: OPENAI_CHAT_ENDPOINT.into(),
                 openai_extra_params_enabled: false,

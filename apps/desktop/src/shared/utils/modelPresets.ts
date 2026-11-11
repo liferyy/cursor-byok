@@ -1,4 +1,4 @@
-import type { ModelType } from "../api";
+import type { ModelPricing, ModelType } from "../api";
 import deepseekIcon from "../assets/provider-icons/deepseek.svg";
 import huoshanIcon from "../assets/provider-icons/huoshan.png";
 import kimiIcon from "../assets/provider-icons/kimi.svg";
@@ -32,6 +32,27 @@ export interface ModelPreset {
   /** 五家服务商均同时提供 Anthropic 与 OpenAI 兼容协议 */
   endpoints: { anthropic: ModelPresetEndpoint; openai: ModelPresetEndpoint };
   models: ModelPresetEntry[];
+}
+
+/** DeepSeek 官方高峰单价（人民币 / 百万 Token），空闲时段按 50% 计费。 */
+const deepSeekPeakPrices: Record<string, { input: number; output: number; cacheRead: number; cacheWrite: number }> = {
+  "deepseek-v4-pro": { input: 9, output: 27, cacheRead: 0.3, cacheWrite: 0 },
+  "deepseek-v4-flash": { input: 2, output: 8, cacheRead: 0.04, cacheWrite: 0 },
+  "deepseek-flash": { input: 2, output: 8, cacheRead: 0.04, cacheWrite: 0 },
+};
+
+/** 预设模型对应的官方定价；没有官方定价或不是 DeepSeek 预设时返回 null。 */
+export function presetModelPricing(preset: ModelPreset, modelId: string): ModelPricing | null {
+  if (preset.key !== "deepseek") return null;
+  const price = deepSeekPeakPrices[modelId.trim()];
+  if (!price) return null;
+  return {
+    mode: "deepseek",
+    input_per_million: price.input,
+    output_per_million: price.output,
+    cache_read_per_million: price.cacheRead,
+    cache_write_per_million: price.cacheWrite,
+  };
 }
 
 const entry = (

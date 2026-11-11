@@ -4,7 +4,10 @@ use std::{collections::HashSet, str::FromStr};
 use sqlx::{Row, Sqlite, Transaction};
 
 use crate::{
-    model::{model_hash, normalize_model_input, ModelConfig, ModelConfigInput, ModelType},
+    model::{
+        model_hash, normalize_model_input, ModelConfig, ModelConfigInput, ModelPricing, ModelType,
+        PricingMode,
+    },
     Error, Result,
 };
 
@@ -12,7 +15,9 @@ use super::{now_ms, Store};
 
 const MODEL_COLUMNS: &str = r#"
     model_hash, sort_order, display_name, group_name, model_type, base_url, use_full_url, api_key, tooltip_data,
-    model_id, reasoning_effort, openai_endpoint, openai_extra_params_enabled,
+    model_id, pricing_mode, price_input_per_million, price_output_per_million,
+    price_cache_read_per_million, price_cache_write_per_million,
+    reasoning_effort, openai_endpoint, openai_extra_params_enabled,
     openai_extra_params_json, custom_headers_enabled, custom_headers_json,
     anthropic_extra_params_enabled, anthropic_extra_params_json, context_window_tokens,
     max_completion_tokens, anthropic_max_tokens, anthropic_thinking_effort,
@@ -39,6 +44,20 @@ impl Store {
             .await?
             .map(model_from_row)
             .transpose()
+    }
+
+    /// 各模型的定价配置，键为模型身份哈希。
+    pub async fn model_pricing(&self) -> Result<std::collections::HashMap<String, ModelPricing>> {
+        sqlx::query(
+            "SELECT model_hash, pricing_mode, price_input_per_million, price_output_per_million,
+                    price_cache_read_per_million, price_cache_write_per_million
+             FROM model_configs",
+        )
+        .fetch_all(&self.pool)
+        .await?
+        .into_iter()
+        .map(|row| Ok((row.try_get("model_hash")?, pricing_from_row(&row)?)))
+        .collect()
     }
 
     pub async fn create_model(&self, input: &ModelConfigInput) -> Result<ModelConfig> {
@@ -124,7 +143,10 @@ impl Store {
         let result = sqlx::query(
             r#"UPDATE model_configs SET
                 model_hash = ?, sort_order = ?, display_name = ?, group_name = ?, model_type = ?, base_url = ?,
-                use_full_url = ?, api_key = ?, tooltip_data = ?, model_id = ?, reasoning_effort = ?,
+                use_full_url = ?, api_key = ?, tooltip_data = ?, model_id = ?,
+                pricing_mode = ?, price_input_per_million = ?, price_output_per_million = ?,
+                price_cache_read_per_million = ?, price_cache_write_per_million = ?,
+                reasoning_effort = ?,
                 openai_endpoint = ?, openai_extra_params_enabled = ?, openai_extra_params_json = ?,
                 custom_headers_enabled = ?, custom_headers_json = ?,
                 anthropic_extra_params_enabled = ?, anthropic_extra_params_json = ?,
@@ -142,6 +164,11 @@ impl Store {
         .bind(&input.api_key)
         .bind(&input.tooltip_data)
         .bind(&input.model_id)
+        .bind(pricing_mode(&input.pricing))
+        .bind(input.pricing.input_per_million)
+        .bind(input.pricing.output_per_million)
+        .bind(input.pricing.cache_read_per_million)
+        .bind(input.pricing.cache_write_per_million)
         .bind(&input.reasoning_effort)
         .bind(&input.openai_endpoint)
         .bind(input.openai_extra_params_enabled)
@@ -244,12 +271,14 @@ async fn insert_model_with_conflict(
     let mut statement = String::from(
         r#"INSERT INTO model_configs(
             model_hash, sort_order, display_name, group_name, model_type, base_url, use_full_url, api_key, tooltip_data,
-            model_id, reasoning_effort, openai_endpoint, openai_extra_params_enabled,
+            model_id, pricing_mode, price_input_per_million, price_output_per_million,
+            price_cache_read_per_million, price_cache_write_per_million,
+            reasoning_effort, openai_endpoint, openai_extra_params_enabled,
             openai_extra_params_json, custom_headers_enabled, custom_headers_json,
             anthropic_extra_params_enabled, anthropic_extra_params_json, context_window_tokens,
             max_completion_tokens, anthropic_max_tokens, anthropic_thinking_effort,
             thinking_budget_tokens, created_at_ms, updated_at_ms
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"#,
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"#,
     );
     if ignore_existing {
         statement.push_str(" ON CONFLICT(model_hash) DO NOTHING");
@@ -265,6 +294,11 @@ async fn insert_model_with_conflict(
         .bind(&input.api_key)
         .bind(&input.tooltip_data)
         .bind(&input.model_id)
+        .bind(pricing_mode(&input.pricing))
+        .bind(input.pricing.input_per_million)
+        .bind(input.pricing.output_per_million)
+        .bind(input.pricing.cache_read_per_million)
+        .bind(input.pricing.cache_write_per_million)
         .bind(&input.reasoning_effort)
         .bind(&input.openai_endpoint)
         .bind(input.openai_extra_params_enabled)
@@ -285,6 +319,30 @@ async fn insert_model_with_conflict(
     Ok(result.rows_affected() == 1)
 }
 
+fn pricing_mode(pricing: &ModelPricing) -> &'static str {
+    match pricing.mode {
+        PricingMode::None => "none",
+        PricingMode::Fixed => "fixed",
+        PricingMode::DeepSeek => "deepseek",
+    }
+}
+
+fn pricing_from_row(row: &sqlx::sqlite::SqliteRow) -> Result<ModelPricing> {
+    let mode = match row.try_get::<String, _>("pricing_mode")?.as_str() {
+        "none" => PricingMode::None,
+        "fixed" => PricingMode::Fixed,
+        "deepseek" => PricingMode::DeepSeek,
+        other => return Err(Error::Config(format!("unsupported pricing mode: {other}"))),
+    };
+    Ok(ModelPricing {
+        mode,
+        input_per_million: row.try_get("price_input_per_million")?,
+        output_per_million: row.try_get("price_output_per_million")?,
+        cache_read_per_million: row.try_get("price_cache_read_per_million")?,
+        cache_write_per_million: row.try_get("price_cache_write_per_million")?,
+    })
+}
+
 fn model_from_row(row: sqlx::sqlite::SqliteRow) -> Result<ModelConfig> {
     Ok(ModelConfig {
         model_hash: row.try_get("model_hash")?,
@@ -297,6 +355,7 @@ fn model_from_row(row: sqlx::sqlite::SqliteRow) -> Result<ModelConfig> {
         api_key: row.try_get("api_key")?,
         tooltip_data: row.try_get("tooltip_data")?,
         model_id: row.try_get("model_id")?,
+        pricing: pricing_from_row(&row)?,
         reasoning_effort: row.try_get("reasoning_effort")?,
         openai_endpoint: row.try_get("openai_endpoint")?,
         openai_extra_params_enabled: row.try_get("openai_extra_params_enabled")?,
@@ -350,6 +409,7 @@ mod tests {
             api_key: "test-key".into(),
             tooltip_data: "Test Model".into(),
             model_id: "test-model".into(),
+            pricing: ModelPricing::default(),
             reasoning_effort: None,
             openai_endpoint: crate::model::OPENAI_CHAT_ENDPOINT.into(),
             openai_extra_params_enabled: false,
@@ -397,5 +457,43 @@ mod tests {
             .unwrap();
         assert_eq!(cleared.model_hash, created.model_hash);
         assert_eq!(cleared.group_name, None);
+    }
+
+    /// 定价是纯配置:四项单价随模型保存,不参与模型身份哈希。
+    #[tokio::test]
+    async fn pricing_round_trips_without_changing_model_identity() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::connect(&format!(
+            "sqlite://{}",
+            directory.path().join("test.db").display()
+        ))
+        .await
+        .unwrap();
+
+        let mut input = model_input(None);
+        input.pricing = ModelPricing {
+            mode: PricingMode::DeepSeek,
+            input_per_million: Some(2.0),
+            output_per_million: Some(8.0),
+            cache_read_per_million: Some(0.04),
+            cache_write_per_million: Some(0.0),
+        };
+        let created = store.create_model(&input).await.unwrap();
+        assert_eq!(created.pricing, input.pricing);
+
+        let pricing = store.model_pricing().await.unwrap();
+        assert_eq!(pricing.get(&created.model_hash), Some(&input.pricing));
+
+        input.pricing = ModelPricing {
+            mode: PricingMode::None,
+            ..ModelPricing::default()
+        };
+        input.pricing.input_per_million = Some(99.0);
+        let updated = store
+            .update_model(&created.model_hash, &input)
+            .await
+            .unwrap();
+        assert_eq!(updated.model_hash, created.model_hash);
+        assert_eq!(updated.pricing, ModelPricing::default());
     }
 }

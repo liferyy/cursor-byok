@@ -13,7 +13,7 @@ use crate::{
         transport::TransportRegistry,
     },
     model::{
-        ModelConfigInput, ModelInvocation, ModelRequest, ModelType, ProjectedContent,
+        ModelConfigInput, ModelInvocation, ModelPricing, ModelRequest, ModelType, ProjectedContent,
         OPENAI_CHAT_ENDPOINT,
     },
     network::NetworkClients,
@@ -306,6 +306,7 @@ fn model_input() -> ModelConfigInput {
         api_key: "test-key".into(),
         tooltip_data: "Test model".into(),
         model_id: "test-model".into(),
+        pricing: ModelPricing::default(),
         reasoning_effort: None,
         openai_endpoint: OPENAI_CHAT_ENDPOINT.into(),
         openai_extra_params_enabled: false,
