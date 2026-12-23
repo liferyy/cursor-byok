@@ -1,0 +1,12 @@
+schema_version: 1
+module_path: server/shared_models_and_config
+title: 服务器共享模型、配置与运行时装配
+scope:
+    - server/src/config.rs
+    - server/src/error.rs
+    - server/src/lib.rs
+    - server/src/network.rs
+    - server/src/app.rs
+source_files: []
+depends_on: []
+related_to: []

@@ -1,0 +1,22 @@
+schema_version: 1
+module_path: ""
+title: Cursor BYOK 工作区根
+scope:
+    - README.md
+    - CONTRIBUTING.md
+    - .gitignore
+    - Cargo.toml
+    - Cargo.lock
+    - Makefile
+    - Dockerfile
+    - UPSTREAM.md
+    - SECURITY.md
+    - THIRD-PARTY-LICENSES.md
+    - cursor.md
+    - .dockerignore
+    - AGENTS.md
+    - LICENSE
+    - README-CN.md
+source_files: []
+depends_on: []
+related_to: []
