@@ -1,4 +1,4 @@
-//! Runs one long-lived, sandboxed Deno process per active plugin.
+//! Runs one on-demand, sandboxed Deno process per active plugin, reaped when idle.
 use std::{
     collections::{HashMap, HashSet},
     path::PathBuf,
@@ -7,7 +7,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
         Arc,
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use tokio::{
@@ -26,6 +26,9 @@ use super::{
 use crate::{provider::CallRecorder, store::Store, Error, Result};
 
 const INVOCATION_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+/// 空闲超过该时长后终止 Deno 子进程,下次调用再按需拉起。
+const WORKER_IDLE_TIMEOUT: Duration = Duration::from_secs(120);
+const WORKER_IDLE_POLL_INTERVAL: Duration = Duration::from_secs(30);
 const MAX_NETWORK_RESPONSE_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_STREAM_BYTES: u64 = 256 * 1024 * 1024;
 
@@ -53,6 +56,8 @@ struct PluginWorkerInner {
     host: HostContext,
     process: Mutex<Option<WorkerProcess>>,
     pending: Pending,
+    last_used: Arc<Mutex<Instant>>,
+    reaper: AtomicBool,
 }
 
 struct WorkerProcess {
@@ -121,6 +126,8 @@ impl PluginWorker {
                 loader,
                 process: Mutex::new(None),
                 pending: Arc::new(Mutex::new(HashMap::new())),
+                last_used: Arc::new(Mutex::new(Instant::now())),
+                reaper: AtomicBool::new(false),
             }),
         }
     }
@@ -194,7 +201,7 @@ impl PluginWorker {
             .lock()
             .await
             .insert(id.clone(), sender.clone());
-        let send_result = async {
+        let send_result: Result<()> = async {
             let stdin = self.stdin().await?;
             write_message(
                 &stdin,
@@ -204,7 +211,9 @@ impl PluginWorker {
                     params: &params,
                 },
             )
-            .await
+            .await?;
+            *self.inner.last_used.lock().await = Instant::now();
+            Ok(())
         }
         .await;
         if let Err(error) = send_result {
@@ -222,12 +231,21 @@ impl PluginWorker {
                     if let Some(process) = inner.process.lock().await.as_ref() {
                         let _ = write_message(&process.stdin, &HostMessage::Cancel { id: &request_id }).await;
                     }
+                    *inner.last_used.lock().await = Instant::now();
                     let _ = sender.send(WorkerStreamItem::Result(Err(Error::Cancelled)));
                     inner.pending.lock().await.remove(&request_id);
                     inner.host.invocations.lock().await.remove(&request_id);
                 }
                 _ = sender.closed() => {
                     inner.host.invocations.lock().await.remove(&request_id);
+                    // 调用方提前丢弃输出时响应可能尚未返回,仍需中止 Worker 请求,
+                    // 否则残留的 pending 条目会一直阻塞空闲回收。
+                    if inner.pending.lock().await.remove(&request_id).is_some() {
+                        request_cancellation.cancel();
+                        if let Some(process) = inner.process.lock().await.as_ref() {
+                            let _ = write_message(&process.stdin, &HostMessage::Cancel { id: &request_id }).await;
+                        }
+                    }
                 }
             }
         });
@@ -260,12 +278,30 @@ impl PluginWorker {
         };
         if dead {
             *process = Some(self.spawn().await?);
+            self.ensure_reaper();
         }
         Ok(process
             .as_ref()
             .expect("plugin worker was started")
             .stdin
             .clone())
+    }
+
+    /// 每个 worker 只保留一条空闲回收循环;它持有 Weak,不延长 worker 生命周期。
+    fn ensure_reaper(&self) {
+        if self.inner.reaper.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let inner = Arc::downgrade(&self.inner);
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(WORKER_IDLE_POLL_INTERVAL).await;
+                let Some(inner) = inner.upgrade() else { return };
+                if reap_idle(&inner, WORKER_IDLE_TIMEOUT).await {
+                    return;
+                }
+            }
+        });
     }
 
     async fn spawn(&self) -> Result<WorkerProcess> {
@@ -321,9 +357,11 @@ impl PluginWorker {
             stdout,
             stdin.clone(),
             self.inner.pending.clone(),
+            self.inner.last_used.clone(),
             self.inner.host.clone(),
         );
         spawn_stderr_reader(self.inner.plugin_id.clone(), stderr);
+        *self.inner.last_used.lock().await = Instant::now();
         Ok(WorkerProcess { child, stdin })
     }
 }
@@ -333,6 +371,7 @@ fn spawn_stdout_reader(
     stdout: tokio::process::ChildStdout,
     stdin: Arc<Mutex<ChildStdin>>,
     pending: Pending,
+    last_used: Arc<Mutex<Instant>>,
     host: HostContext,
 ) {
     tokio::spawn(async move {
@@ -347,6 +386,7 @@ fn spawn_stdout_reader(
             };
             match message {
                 WorkerMessage::Result { id, result, error } => {
+                    *last_used.lock().await = Instant::now();
                     if let Some(sender) = pending.lock().await.remove(&id) {
                         let value = match error {
                             Some(error) => {
@@ -410,6 +450,34 @@ fn spawn_stderr_reader(plugin_id: String, stderr: tokio::process::ChildStderr) {
             tracing::warn!(plugin = %plugin_id, message = %line, "plugin worker stderr");
         }
     });
+}
+
+/// 检查一次空闲状态;返回 true 表示回收循环应结束(进程已退出或刚被回收)。
+async fn reap_idle(inner: &PluginWorkerInner, timeout: Duration) -> bool {
+    let mut process = inner.process.lock().await;
+    let Some(current) = process.as_mut() else {
+        inner.reaper.store(false, Ordering::Release);
+        return true;
+    };
+    if current.child.try_wait().ok().flatten().is_some() {
+        *process = None;
+        inner.reaper.store(false, Ordering::Release);
+        return true;
+    }
+    if inner.last_used.lock().await.elapsed() < timeout {
+        return false;
+    }
+    if !inner.pending.lock().await.is_empty() {
+        return false;
+    }
+    if let Some(mut current) = process.take() {
+        // 在仍持有进程锁时清掉标记,保证随后按需拉起的新进程能重新挂上回收循环。
+        inner.reaper.store(false, Ordering::Release);
+        drop(process);
+        let _ = current.child.kill().await;
+        tracing::debug!(plugin = %inner.plugin_id, "stopped idle plugin worker");
+    }
+    true
 }
 
 async fn write_message(stdin: &Arc<Mutex<ChildStdin>>, message: &HostMessage<'_>) -> Result<()> {
@@ -995,5 +1063,67 @@ mod tests {
         assert!(error
             .to_string()
             .contains("plugin network URL must be HTTPS without credentials"));
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn sleeping_worker_helper() {
+        tokio::time::sleep(Duration::from_secs(60)).await;
+    }
+
+    #[tokio::test]
+    async fn idle_worker_is_reaped_only_after_pending_invocations_finish() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::connect(&format!(
+            "sqlite://{}",
+            directory.path().join("test.db").display()
+        ))
+        .await
+        .unwrap();
+        let loader = PluginDefinitionLoader::for_test(directory.path()).unwrap();
+        let mut child = tokio::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "plugin::worker::tests::sleeping_worker_helper",
+                "--ignored",
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let stdin = Arc::new(Mutex::new(child.stdin.take().unwrap()));
+        let inner = PluginWorkerInner {
+            plugin_id: "test".into(),
+            executable: PathBuf::from("deno"),
+            directory: directory.path().join("plugin"),
+            entry: directory.path().join("plugin/main.ts"),
+            loader,
+            host: HostContext {
+                plugin_id: "test".into(),
+                network_hosts: Arc::new(HashSet::new()),
+                resource_origin: false,
+                store,
+                invocations: Arc::new(Mutex::new(HashMap::new())),
+                streams: Arc::new(Mutex::new(HashMap::new())),
+            },
+            process: Mutex::new(Some(WorkerProcess { child, stdin })),
+            pending: Arc::new(Mutex::new(HashMap::new())),
+            last_used: Arc::new(Mutex::new(Instant::now())),
+            reaper: AtomicBool::new(true),
+        };
+
+        let (sender, _receiver) = mpsc::unbounded_channel();
+        inner.pending.lock().await.insert("busy".into(), sender);
+        assert!(!reap_idle(&inner, Duration::ZERO).await);
+        assert!(inner.process.lock().await.is_some());
+
+        inner.pending.lock().await.clear();
+        assert!(!reap_idle(&inner, Duration::from_secs(3600)).await);
+        assert!(inner.process.lock().await.is_some());
+
+        assert!(reap_idle(&inner, Duration::ZERO).await);
+        assert!(inner.process.lock().await.is_none());
+        assert!(!inner.reaper.load(Ordering::Acquire));
     }
 }
