@@ -452,6 +452,7 @@ mod tests {
         assert!(ids.contains(&"dev.cursorbyok.examples.grok-auth"));
         assert!(ids.contains(&"dev.cursorbyok.plugins.antigravity-auth"));
         assert!(ids.contains(&"dev.cursorbyok.plugins.magpie"));
+        assert!(ids.contains(&"dev.cursorbyok.plugins.qoder"));
         let magpie = manifests
             .iter()
             .find(|manifest| manifest.id == "dev.cursorbyok.plugins.magpie")

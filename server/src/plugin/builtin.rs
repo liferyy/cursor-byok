@@ -213,11 +213,92 @@ const ANTIGRAVITY_AUTH: &[(&str, &str)] = &[
     ),
 ];
 
+const QODER: &[(&str, &str)] = &[
+    (
+        "plugin.json",
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/plugins/build-in/qoder/plugin.json"
+        )),
+    ),
+    (
+        "main.ts",
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/plugins/build-in/qoder/main.ts"
+        )),
+    ),
+    (
+        "provider.ts",
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/plugins/build-in/qoder/provider.ts"
+        )),
+    ),
+    (
+        "models.ts",
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/plugins/build-in/qoder/models.ts"
+        )),
+    ),
+    (
+        "oauth.ts",
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/plugins/build-in/qoder/oauth.ts"
+        )),
+    ),
+    (
+        "resources.ts",
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/plugins/build-in/qoder/resources.ts"
+        )),
+    ),
+    (
+        "signer.ts",
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/plugins/build-in/qoder/signer.ts"
+        )),
+    ),
+    (
+        "chat.ts",
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/plugins/build-in/qoder/chat.ts"
+        )),
+    ),
+    (
+        "assets/qoder_auth_wasm.ts",
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/plugins/build-in/qoder/assets/qoder_auth_wasm.ts"
+        )),
+    ),
+    (
+        "assets/qoder_auth_wasm_b64.ts",
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/plugins/build-in/qoder/assets/qoder_auth_wasm_b64.ts"
+        )),
+    ),
+    (
+        "assets/qoder.svg",
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/plugins/build-in/qoder/assets/qoder.svg"
+        )),
+    ),
+];
+
 const PLUGINS: &[(&str, &[(&str, &str)])] = &[
     ("codex-auth", CODEX_AUTH),
     ("grok-auth", GROK_AUTH),
     ("antigravity-auth", ANTIGRAVITY_AUTH),
     ("magpie", MAGPIE),
+    ("qoder", QODER),
 ];
 
 /// 把内置插件预装到 installed 目录。manifest 的 version 是缓存键:
@@ -324,6 +405,13 @@ mod tests {
             .is_file());
         assert!(root.path().join("magpie/plugin.json").is_file());
         assert!(root.path().join("magpie/assets/magpie.svg").is_file());
+        assert!(root.path().join("qoder/plugin.json").is_file());
+        assert!(root.path().join("qoder/assets/qoder.svg").is_file());
+        assert!(root
+            .path()
+            .join("qoder/assets/qoder_auth_wasm_b64.ts")
+            .is_file());
+        assert!(root.path().join("qoder/chat.ts").is_file());
 
         // 版本一致:本地改动与额外文件保持原样,不发生任何写盘。
         std::fs::write(plugin.join("main.ts"), "edited").unwrap();
