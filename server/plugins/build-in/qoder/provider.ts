@@ -33,8 +33,8 @@ export function upstreamModelId(modelId: string): string {
 }
 
 /**
- * 选择推理档位:非 reasoning 模型不发 reasoning;关闭思考时发 none;
- * 否则按显式档位、模型默认档、首个非 none 档的顺序落位。
+ * 选择推理档位:非 reasoning 模型不发 reasoning;只有模型声明可关闭思考时才发 none,
+ * 始终思考的模型退回默认档;否则按显式档位、模型默认档、首个非 none 档的顺序落位。
  */
 export function chooseEffort(
   efforts: string[],
@@ -42,8 +42,8 @@ export function chooseEffort(
   reasoning: { enabled: boolean; effort: string | null },
 ): string | null {
   if (efforts.length === 0) return null;
-  if (!reasoning.enabled) return "none";
   if (reasoning.effort !== null && efforts.includes(reasoning.effort)) return reasoning.effort;
+  if (!reasoning.enabled && efforts.includes("none")) return "none";
   if (fallback !== null && efforts.includes(fallback)) return fallback;
   return efforts.find((effort) => effort !== "none") ?? efforts[0];
 }

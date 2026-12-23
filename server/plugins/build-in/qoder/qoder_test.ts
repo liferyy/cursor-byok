@@ -14,6 +14,7 @@ import {
   parseQoderModels,
   reasoningEfforts,
 } from "./models.ts";
+import { chooseEffort } from "./provider.ts";
 import { buildQoderChatBody, HttpError, streamQoderChat } from "./chat.ts";
 import { signQoderInferRequest, signQoderRequest } from "./signer.ts";
 
@@ -192,6 +193,56 @@ Deno.test("legacy qcode shape is rejected instead of yielding an empty model lis
     failed = error instanceof Error && error.message.includes("chat");
   }
   assert(failed, "expected parseQoderModels to reject the legacy catalog shape");
+});
+
+Deno.test("always-thinking models omit none and fall back to a supported effort", () => {
+  const models = parseQoderModels({
+    chat: [{
+      key: "gmodel_latest",
+      display_name: "GLM-5.4",
+      enable: true,
+      is_reasoning: true,
+      thinking_config: {
+        enabled: {
+          efforts: { high: { is_default: true }, low: {}, max: {} },
+          is_default: true,
+        },
+      },
+    }],
+  });
+  const glm = snapshot(models[0]);
+  assertEquals(reasoningEfforts(glm), ["high", "low", "max"]);
+  assertEquals(defaultReasoningEffort(glm), "high");
+  assertEquals(
+    chooseEffort(reasoningEfforts(glm), defaultReasoningEffort(glm), {
+      enabled: false,
+      effort: null,
+    }),
+    "high",
+  );
+  assertEquals(
+    chooseEffort(reasoningEfforts(glm), defaultReasoningEffort(glm), {
+      enabled: true,
+      effort: "low",
+    }),
+    "low",
+  );
+  assertEquals(
+    chooseEffort(reasoningEfforts(glm), defaultReasoningEffort(glm), {
+      enabled: true,
+      effort: "medium",
+    }),
+    "high",
+  );
+});
+
+Deno.test("disableable models keep none when thinking is turned off", () => {
+  const efforts = ["none", "low", "high"];
+  assertEquals(chooseEffort(efforts, "low", { enabled: false, effort: null }), "none");
+  assertEquals(chooseEffort(efforts, "low", { enabled: true, effort: "none" }), "none");
+  assertEquals(chooseEffort(efforts, "low", { enabled: true, effort: "high" }), "high");
+  assertEquals(chooseEffort(efforts, "low", { enabled: true, effort: null }), "low");
+  assertEquals(chooseEffort([], null, { enabled: false, effort: null }), null);
 });
 
 Deno.test("chat body keeps system instructions in messages and replays reasoning", () => {
